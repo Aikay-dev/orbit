@@ -1,0 +1,25 @@
+name: Windows scanner
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --locked --offline --all-targets -- -D warnings
+      - run: cargo +stable test --locked --offline
+      - run: cargo +stable test --locked --offline --test scan shared_file_has_one_owner -- --ignored
+      - run: cargo +stable build --release --locked --offline
+      - run: .\target\release\orbit.exe --summary src
+      - name: Fetch WebView2 SDK
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.2592.51 -Source https://api.nuget.org/v3/index.json -OutputDirectory target/sdk -NonInteractive
+      - name: Package Windows desktop
+        run: .\scripts\build-windows.ps1 -Sdk (Resolve-Path 'target/sdk/Microsoft.Web.WebView2.1.0.2592.51').Path
+      - name: Check installer payload and desktop window
+        run: .\scripts\test-package.ps1
