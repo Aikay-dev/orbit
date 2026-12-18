@@ -1,5 +1,6 @@
 //! ORBIT's read-only NTFS scanner. All measurements are in bytes.
 #![cfg(windows)]
+pub mod desktop;
 mod windows;
 use std::{
     cmp::Reverse,

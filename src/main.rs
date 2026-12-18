@@ -170,6 +170,11 @@ fn display(r: &Report, opts: &Options) {
     }
 }
 fn run() -> Result<u8, String> {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--desktop")) {
+        return orbit::desktop::serve()
+            .map(|()| 0)
+            .map_err(|e| e.to_string());
+    }
     let Some(opts) = options()? else {
         println!("{HELP}");
         return Ok(0);

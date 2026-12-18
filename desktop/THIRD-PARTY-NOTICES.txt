@@ -1,0 +1,13 @@
+The ORBIT source is under the MIT license. The binaries below are Microsoft
+components and retain their original terms.
+
+Microsoft.Web.WebView2.Core.dll
+Microsoft.Web.WebView2.Wpf.dll
+WebView2Loader.dll
+
+Microsoft Edge WebView2 SDK, copyright Microsoft Corporation.
+SDK package, license and notices: https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2592.51
+License: https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2592.51/License
+
+The Microsoft Edge WebView2 Runtime is a separate Windows prerequisite.
+https://developer.microsoft.com/microsoft-edge/webview2/

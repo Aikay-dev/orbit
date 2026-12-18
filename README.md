@@ -1,12 +1,37 @@
-# ORBIT
+# ORBIT · Windows storage explorer
 
 A read-only Windows storage explorer. Find the largest folders and files, see how much space Windows reports for each and check how much of a drive ORBIT could account for.
 
-This first prototype includes a Rust library, a command-line app and a repeatable comparison of two ways to scan NTFS. The desktop interface and scan history are planned. There are no cleanup commands, cloud services or background tasks.
+ORBIT 0.2.0 is a Windows x64 desktop preview. It combines a Rust NTFS scanner with a Windows desktop window and a locally embedded interface. No server, sign-in or administrator access is required.
 
-## Run locally
+## Using ORBIT
 
-Use Windows 11 x64, a local NTFS volume, stable Rust with the MSVC toolchain and the Visual Studio C++ build tools with a Windows SDK. The scanner has no third-party dependencies.
+Run the per-user setup program or extract all seven files from the portable ZIP into one folder and launch `Orbit.exe`. The app uses Windows 11, .NET Framework 4.8 and the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Local builds are unsigned.
+
+1. Select an NTFS drive and click **Scan drive**, or choose **Scan a folder**. Stop at any time to see the available results.
+2. Select a category or open Explorer. Browse folders, inspect large files, group by extension or explore a proportional map. Ctrl+K searches the current scan. The map shows the current page of up to 100 items.
+3. Use **Review** to inspect common caches, installers, project outputs and virtual disks. The details panel can copy the path or show the item in Windows File Explorer. ORBIT has no delete command.
+4. To compare scans, turn on **Settings → History** and scan the same location twice. F5 rescans. Use the arrow beside Scan to minimize to the tray.
+
+**Privacy.** The current index stays in memory. Scanning another location replaces it. Optional history keeps paths, sizes and timestamps of up to 200 top-level folders per snapshot. Only comparable, fully measured folders in both scans contribute to changes. Cancelled scans are excluded. Data is saved under `%LOCALAPPDATA%\Orbit\Data` with preferences and a separate WebView2 profile. History is off by default. Clear saved summaries in Settings. Uninstalling the app leaves local settings and history intact.
+
+**Coverage.** Categories are estimates based on file and folder names. Unaccounted space is the difference between reported volume usage and measured files. It can include filesystem metadata and protected storage. Review the scan details before drawing conclusions. A scan is a live measurement, not a filesystem snapshot.
+
+## Build the Windows app
+
+Install stable Rust for x64 MSVC, Visual Studio 2022 with C++ tools and a Windows SDK, and PowerShell. Use the WebView2 SDK installed with Visual Studio or extract [Microsoft.Web.WebView2 1.0.2592.51](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2592.51) and pass its root directory as `-Sdk`.
+
+```powershell
+.\scripts\build-windows.ps1
+.\scripts\test-package.ps1
+.\target\windows\ORBIT\Orbit.exe
+```
+
+The build produces `ORBIT-Setup-0.2.0-x64.exe` and `ORBIT-0.2.0-Windows-x64.zip` in `target\windows`. The package test checks installer extraction and launches the portable app in a hidden test window. It does not install software or create shortcuts. Its test log and local screenshots can contain machine paths. Keep the target directory private.
+
+## Run the Rust CLI
+
+The scanner has no third-party Rust dependencies. Its standalone CLI uses a serial traversal with bounded rankings. The desktop app uses a parallel worker and keeps a larger, searchable in-memory index.
 
 ```powershell
 cargo build --release --locked --offline
@@ -48,4 +73,7 @@ For a useful comparison include Windows version, hardware, sample size, scan cov
 - `src/main.rs` implements terminal output, arguments and Ctrl+C handling.
 - `tests/scan.rs` checks the scanner on temporary NTFS fixtures.
 
-See [the product plan](ORBIT-Plan.md) and [contributing guide](CONTRIBUTING.md).
+- `src/desktop.rs` implements parallel indexing, per-folder aggregation and paged metadata queries.
+- `desktop/` contains the WPF and WebView2 host, embedded HTML, CSS and JavaScript, and setup program.
+
+See the [contributing guide](CONTRIBUTING.md). ORBIT source is licensed under [MIT](LICENSE). Microsoft components are covered by [their own terms](desktop/THIRD-PARTY-NOTICES.txt).

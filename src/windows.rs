@@ -118,7 +118,7 @@ pub fn prepare(path: &Path) -> io::Result<(PathBuf, Option<Volume>)> {
         }
     }
     if !format.starts_with(&[78, 84, 70, 83, 0]) {
-        return Err(io::Error::other("This prototype supports NTFS only"));
+        return Err(io::Error::other("Choose a local NTFS drive or folder"));
     }
     for parent in parents.iter().rev() {
         let meta = fs::symlink_metadata(parent)?;

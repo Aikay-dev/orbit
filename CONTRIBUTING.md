@@ -12,9 +12,11 @@ cargo clippy --locked --offline --all-targets -- -D warnings
 cargo test --locked --offline
 cargo test --locked --offline --test scan shared_file_has_one_owner -- --ignored
 cargo build --release --locked --offline
+.\scripts\build-windows.ps1
+.\scripts\test-package.ps1
 ```
 
-The last integration test needs permission to create hard links inside the temporary test directory. It runs separately so restricted development environments can run the standard suite. Windows CI runs both suites.
+The shared file test needs permission to create hard links inside the temporary test directory. It runs separately so restricted development environments can run the standard suite. The desktop smoke test requires the WebView2 runtime.
 
 ## Changes to the scanner
 
