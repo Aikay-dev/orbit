@@ -1,0 +1,14 @@
+[package]
+name = "orbit"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Read-only Windows storage explorer and scanner benchmark"
+publish = false
+
+[profile.dev]
+debug = 1
+incremental = false
+
+[profile.release]
+strip = true
