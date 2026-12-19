@@ -33,13 +33,13 @@ $html = [IO.File]::ReadAllText("$base\desktop\index.html").Replace('/*STYLE*/',[
 [IO.File]::WriteAllText("$out\ui.html",$html,[Text.UTF8Encoding]::new($false))
 & "$PSScriptRoot\icon.ps1" -Destination "$out\orbit.ico"
 $common = @('/nologo','/target:winexe','/optimize+','/platform:x64','/codepage:65001','/win32manifest:desktop\app.manifest', '/r:System.Windows.Forms.dll,System.Drawing.dll',"/win32icon:$out\orbit.ico")
-& $csc @common "/out:$dist\Orbit.exe" "/lib:$dist,$net\WPF" '/r:WindowsBase.dll,PresentationCore.dll,PresentationFramework.dll,System.Xaml.dll,System.Web.Extensions.dll,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.Wpf.dll' "/resource:$out\ui.html,ui" desktop\OrbitWindow.cs desktop\Version.cs
+& $csc @common "/out:$dist\Orbit.exe" "/lib:$dist,$net\WPF" '/r:WindowsBase.dll,PresentationCore.dll,PresentationFramework.dll,System.Xaml.dll,System.Web.Extensions.dll,Microsoft.Web.WebView2.Core.dll,Microsoft.Web.WebView2.Wpf.dll' "/resource:$out\ui.html,ui" desktop\OrbitWindow.cs desktop\QuickCleanup.cs desktop\Version.cs
 if ($LASTEXITCODE){throw 'Desktop build failed'}
 if ($AppOnly){return}
-$bundle = "$out\ORBIT-0.2.0-Windows-x64.zip"
+$bundle = "$out\ORBIT-0.3.0-Windows-x64.zip"
 $payload = @('Orbit.exe','orbit-engine.exe','WebView2Loader.dll','LICENSE','THIRD-PARTY-NOTICES.txt') + $deps
 Compress-Archive -LiteralPath ($payload | ForEach-Object {Join-Path $dist $_}) -DestinationPath $bundle -Force
-& $csc @common "/out:$out\ORBIT-Setup-0.2.0-x64.exe" /r:System.IO.Compression.dll,System.IO.Compression.FileSystem.dll,Microsoft.CSharp.dll "/resource:$bundle,orbit.zip" desktop\Setup.cs desktop\Version.cs
+& $csc @common "/out:$out\ORBIT-Setup-0.3.0-x64.exe" /r:System.IO.Compression.dll,System.IO.Compression.FileSystem.dll,Microsoft.CSharp.dll "/resource:$bundle,orbit.zip" desktop\Setup.cs desktop\Version.cs
 if ($LASTEXITCODE){throw 'Setup build failed'}
-Get-FileHash -Algorithm SHA256 -LiteralPath $bundle,"$out\ORBIT-Setup-0.2.0-x64.exe" | Format-List Path,Hash
+Get-FileHash -Algorithm SHA256 -LiteralPath $bundle,"$out\ORBIT-Setup-0.3.0-x64.exe" | Format-List Path,Hash
 

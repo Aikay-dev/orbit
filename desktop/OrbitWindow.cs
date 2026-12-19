@@ -9,6 +9,8 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
 using System.Windows;
+using System.Windows.Shell;
+using System.Threading.Tasks;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -24,6 +26,10 @@ class OrbitWindow : Window {
     string scope;
     bool running;
     bool closing;
+    bool maintaining;
+    QuickCleanup batch, fixture;
+    string testRoot;
+    int previewId;
     Forms.NotifyIcon tray;
     readonly UTF8Encoding utf8 = new UTF8Encoding(false);
     void TraceStage(string step) {
@@ -53,6 +59,22 @@ class OrbitWindow : Window {
         Height = Math.Min(840, SystemParameters.WorkArea.Height * .92);
         MinWidth = 640; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        WindowChrome.SetWindowChrome(this,new WindowChrome {
+            CaptionHeight=0, ResizeBorderThickness=new Thickness(5),
+            GlassFrameThickness=new Thickness(0), CornerRadius=new CornerRadius(0),
+            UseAeroCaptionButtons=false
+        });
+        Background=System.Windows.Media.Brushes.AliceBlue;
+        web.Margin=new Thickness(5);
+        StateChanged+=delegate {
+            if(WindowState==WindowState.Minimized){
+                if(smoke)Dispatcher.BeginInvoke(new Action(()=>SystemCommands.RestoreWindow(this)));
+                return;
+            }
+            bool full=WindowState==WindowState.Maximized;
+            web.Margin=full?new Thickness(0):new Thickness(5);
+            if(web.CoreWebView2!=null)Notify("window",full?"max":"normal");
+        };
         Content = web;
         if (smoke) { ShowInTaskbar = false; Opacity = 0; }
         Loaded += async delegate {
@@ -60,6 +82,9 @@ class OrbitWindow : Window {
                 TraceStage("Opening WebView2");
                 Directory.CreateDirectory(home);
                 if (smoke) {
+                    testRoot=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,Guid.NewGuid().ToString("N"));
+                    fixture=QuickCleanup.Test(testRoot);
+                    TraceStage("Temporary file safeguards passed");
                     var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(45) };
                     timer.Tick += delegate { Fail("UI smoke test timed out"); }; timer.Start();
                 }
@@ -74,6 +99,7 @@ class OrbitWindow : Window {
                 core.Settings.IsStatusBarEnabled = false;
                 core.Settings.IsZoomControlEnabled = true;
                 core.Settings.IsWebMessageEnabled = true;
+                core.Settings.IsNonClientRegionSupportEnabled = true;
                 // Only the embedded document can initiate the first navigation.
                 // WebView2 can expose a data URI here for NavigateToString.
                 bool first = true;
@@ -99,6 +125,7 @@ class OrbitWindow : Window {
             } catch(Exception ex){ Fail("Unable to start ORBIT. Check the Microsoft Edge WebView2 Runtime.\n\n"+ex.Message); }
         };
         Closing += (s,e) => {
+            if(maintaining && !smoke){e.Cancel=true;Notify("notice","Wait for cleanup to finish before closing.");return;}
             if(running && !smoke && MessageBox.Show(this,"Stop the active scan and close ORBIT?","ORBIT",MessageBoxButton.YesNo,MessageBoxImage.Question)!=MessageBoxResult.Yes) { e.Cancel=true;return; }
             closing = true;
             ShutdownWorker();
@@ -162,6 +189,57 @@ class OrbitWindow : Window {
         finally{if(File.Exists(tmp))File.Delete(tmp);}
     }
 
+    async void Cleanup(string operation,string id) {
+        if(maintaining)return;
+        maintaining=true;
+        try {
+            string status="";
+            if(operation=="remove"){
+                if(smoke || batch==null || batch.Count==0 || id!=previewId.ToString()){
+                    Notify("maintenance","Preview expired. Check again.");return;
+                }
+                var approved=batch;
+                await Task.Yield(); // Let WebView2 finish dispatching before opening a modal dialog.
+                string warning="Permanently delete "+approved.Count+" previewed .tmp file(s) from your local Temp folder?\n\n"+
+                    "Older temporary files may still be useful. This bypasses the Recycle Bin and cannot be undone.";
+                if(MessageBox.Show(this,warning,"ORBIT cleanup",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes){
+                    Notify("maintenance","Cancelled. No files removed.");return;
+                }
+                batch=null;
+                int removed=await Task.Run(()=>approved.Remove());
+                status=removed+" removed, "+(approved.Count-removed)+" skipped. Rescan to update scan results.";
+                ListDrives();
+            } else if(operation!="preview"){
+                if(smoke)return;
+                if(operation=="updates"){
+                    var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"schtasks.exe"),
+                        @"/Run /TN ""\Microsoft\Windows\Servicing\StartComponentCleanup"""){
+                        WorkingDirectory=Environment.SystemDirectory, UseShellExecute=true, Verb="runas",
+                        WindowStyle=ProcessWindowStyle.Hidden
+                    };
+                    int code=await Task.Run(delegate {
+                        using(var task=Process.Start(start)){task.WaitForExit();return task.ExitCode;}
+                    });
+                    Notify("maintenance",code==0?"Windows accepted the request. Cleanup runs in the background.":"Windows could not start component cleanup. Try Disk Cleanup.");
+                    return;
+                }
+                if(operation=="disk")Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cleanmgr.exe")){
+                    WorkingDirectory=Environment.SystemDirectory, UseShellExecute=true
+                });
+                else if(operation=="storage")Process.Start("ms-settings:storagerecommendations");
+                else return;
+                Notify("maintenance","Review the options in Windows before removing anything.");
+                return;
+            }
+            batch=null;
+            batch=smoke?fixture:await Task.Run(()=>QuickCleanup.Preview());
+            Post(json.Serialize(new { @event="preview", id=++previewId, files=batch.Files, bytes=batch.Bytes, limited=batch.Limited, message=status }));
+        } catch(Exception ex) {
+            var win=ex as System.ComponentModel.Win32Exception;
+            Notify("maintenance",win!=null && win.NativeErrorCode==1223?"Windows request cancelled.":"Cleanup unavailable. "+ex.Message);
+        } finally {maintaining=false;}
+    }
+
     void Command(string msg){
         if(msg==null || msg.Length>4194304)return;
         TraceStage(msg.Split('\t')[0]);
@@ -171,11 +249,30 @@ class OrbitWindow : Window {
         var a=msg.Split('\t');
         switch(a[0]){
             case "ready":
-                Post(json.Serialize(new { @event="init",state=ReadState(),smoke=smoke }));
+                Post(json.Serialize(new { @event="init",state=ReadState(),smoke=smoke,maximized=WindowState==WindowState.Maximized }));
                 ListDrives(); break;
+            case "theme":
+                Background=new System.Windows.Media.SolidColorBrush(a.Length==2 && a[1]=="dark"
+                    ?System.Windows.Media.Color.FromRgb(25,29,53):System.Windows.Media.Color.FromRgb(227,232,251));
+                break;
+            case "window":
+                if(a.Length!=2)break;
+                if(a[1]=="minimize")SystemCommands.MinimizeWindow(this);
+                if(a[1]=="maximize"){
+                    if(WindowState==WindowState.Maximized)SystemCommands.RestoreWindow(this);
+                    else SystemCommands.MaximizeWindow(this);
+                }
+                if(a[1]=="close")Close();
+                break;
+            case "cleanup":
+                if(a.Length>=2)Cleanup(a[1],a.Length==3?a[2]:"");
+                break;
             case "refresh": ListDrives();break;
             case "capture":
-                if(smoke && a.Length==2 && new[]{"first","overview","explorer","dark"}.Contains(a[1])) Capture(a[1]);
+                if(smoke && a.Length==2 && new[]{"first","overview","explorer","dark","cleanup","compact"}.Contains(a[1])){
+                    if(a[1]=="compact"){Width=655;Height=550;}
+                    Capture(a[1]);
+                }
                 break;
             case "tray": if(tray!=null){tray.Visible=true;Hide();}break;
             case "scan":
@@ -187,7 +284,7 @@ class OrbitWindow : Window {
                         path=picker.SelectedPath;
                     }
                 } else if(a[1]=="again"&&scope!=null)path=scope;
-                else if(smoke&&a[1]=="test")path=AppDomain.CurrentDomain.BaseDirectory;
+                else if(smoke&&a[1]=="test")path=Path.Combine(testRoot,"Fixture");
                 else if(!drives.TryGetValue(a[1],out path))return;
                 StartWorker(path,a[2]=="walk");break;
             case "stop": if(running&&worker!=null)Send("stop");break;

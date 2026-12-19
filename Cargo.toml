@@ -1,10 +1,10 @@
 [package]
 name = "orbit"
-version = "0.2.0"
+version = "0.3.0"
 license = "MIT"
 edition = "2024"
 rust-version = "1.85"
-description = "Read-only Windows storage explorer and scanner benchmark"
+description = "Windows storage explorer with a read-only scanner and guided cleanup"
 publish = false
 
 [profile.dev]

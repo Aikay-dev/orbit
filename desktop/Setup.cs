@@ -50,7 +50,7 @@ class Setup {
         bool existing=Registry.CurrentUser.OpenSubKey(Key)!=null;
         if(!existing&&Directory.Exists(root)&&Directory.EnumerateFileSystemEntries(root).Any())
             throw new IOException("The destination is already in use.");
-        if(!Confirm("Install ORBIT 0.2.0 for your Windows account?\n\n"+root+"\n\nIncludes a Start menu shortcut. Close any running copy before continuing."))return;
+        if(!Confirm("Install ORBIT 0.3.0 for your Windows account?\n\n"+root+"\n\nIncludes a Start menu shortcut. Close any running copy before continuing."))return;
         bool pin=Confirm("Add a desktop shortcut as well?");
         Directory.CreateDirectory(root);
         foreach(string name in files.Concat(new[]{"Uninstall.exe"})){
@@ -61,7 +61,7 @@ class Setup {
         File.Copy(Application.ExecutablePath,FileAt("Uninstall.exe"),true);
         using(var reg=Registry.CurrentUser.CreateSubKey(Key)){
             reg.SetValue("DisplayName","ORBIT Storage Explorer");
-            reg.SetValue("DisplayVersion","0.2.0");
+            reg.SetValue("DisplayVersion","0.3.0");
             reg.SetValue("Publisher","Aikay-dev and ORBIT contributors");
             reg.SetValue("UninstallString","\""+FileAt("Uninstall.exe")+"\" /uninstall");
             reg.SetValue("InstallLocation",root);

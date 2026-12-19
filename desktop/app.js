@@ -1,6 +1,8 @@
 'use strict';
 const $=s=>document.querySelector(s),side=$('#side'),head=$('#head'),main=$('#main'),modal=$('#modal');
 const paths={
+spark:'M10 4Q10 12 2 13Q10 14 10 22Q11 14 18 13Q11 12 10 4Z M18 2Q18 6 14 6Q18 6 18 10Q18 6 22 6Q18 6 18 2Z',
+back:'M21 12H3 M10 5l-7 7 7 7',minimize:'M4 12h16',maximize:'M4 4h16v16H4z',restore:'M4 8h12v12H4z M8 8V4h12v12h-4',exit:'M4 4l16 16 M4 20L20 4',
 overview:'M3 4h7v7H3z M14 4h7v4h-7z M3 15h7v6H3z M14 12h7v9h-7z',
 folder:'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M3 10h18',
 history:'M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l3 2',
@@ -20,7 +22,7 @@ const I=k=>'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColo
 const logo='<svg width="35" height="35" viewBox="0 0 36 36" fill="none" aria-hidden="true"><circle cx="18" cy="18" r="11.5" stroke="currentColor" stroke-width="4.3"/><ellipse cx="18" cy="18" rx="18" ry="6.6" transform="rotate(-36 18 18)" stroke="var(--side)" stroke-width="4"/><ellipse cx="18" cy="18" rx="18" ry="6.6" transform="rotate(-36 18 18)" stroke="currentColor" stroke-width="1.8"/><circle cx="31.7" cy="7" r="3" fill="currentColor" stroke="var(--side)" stroke-width="1"/></svg>';
 const folderIcon='<svg class="foldericon" viewBox="0 0 28 24" aria-hidden="true"><path d="M1 4a2 2 0 0 1 2-2h8l3 3h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z" fill="#e69a29"/><rect x="3" y="6" width="21" height="9" fill="#fff3d4" rx="1"/><path d="M1 9q0-1 1-1h24q1 0 1 1l-1 11q0 2-2 2H4q-2 0-2-2z" fill="#ffca59"/><path d="M2 19h24l-.2 1.5Q25.6 22 24 22H4q-1.8 0-1.9-1.5z" fill="#fabc47"/></svg>';
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-const nav=[['Overview','overview'],['Explorer','folder'],['Changes','history'],['Review','review']];
+const nav=[['Overview','overview'],['Explorer','folder'],['Changes','history'],['Review','review'],['Cleanup','spark']];
 const cats=['Applications','Developer files','System','Media','Documents','Other files','Unaccounted','Free space'];
 const colors=['#6755e8','#3888ef','#21b69d','#eea447','#da72ad','#91a3bc','#737e96','var(--track)'];
 
@@ -37,6 +39,32 @@ const tabs=(list,selected,key)=>'<div class="tabs">'+list.map(([name,ic])=>btn(k
 const panel=(title,body,b='')=>'<section class="card space"><div class="spread panelhead"><h2>'+esc(title)+'</h2>'+b+'</div>'+body+'</section>';
 let drives=[],drive='',report=null,active='',busy=false,stats=null,page='Overview',config='General',tab='Folders',query='',filter='',arg='',parent=0,offset=0,min=0,sort='-size',list=null,seq=0,selected=null,error='',historyData=[],compare=1,changeFilter=0,toastTimer,smoke=false;
 let scanEngine='Batch';
+let maximized=false,previousTheme='',pendingScroll=0,preview=null,operation='',cleanupMessage='',testStep='';
+const backStack=[],forwardStack=[];
+function locationState(){
+    return {page,config,tab,query,filter,arg,parent,offset,min,sort,scroll:main.scrollTop}
+}
+function remember(){
+    if(busy)return;
+    backStack.push(locationState());
+    if(backStack.length>100)backStack.shift();
+    forwardStack.length=0
+}
+function travel(forward){
+    const from=forward?forwardStack:backStack,to=forward?backStack:forwardStack;
+    if(!from.length||busy||modal.open)return;
+    to.push(locationState());
+    const state=from.pop();
+    reset();
+    ({page,config,tab,query,filter,arg,parent,offset,min,sort}=state);
+    pendingScroll=state.scroll;
+    render();
+    if(page==='Cleanup'&&!preview&&!operation)maintain('preview')
+}
+function clearNavigation(){
+    backStack.length=forwardStack.length=0;
+    pendingScroll=0
+}
 const disk=()=>drives.find(d=>d.key===drive);
 const diskName=d=>d?d.label+' ('+d.key+':)':'Choose drive';
 const current=()=>report&&report.scope===active?report:null;
@@ -71,16 +99,28 @@ function blank(name,sub,a,label){
 function reset(){
     query='';filter='';arg='';parent=0;offset=0;min=0;tab='Folders';sort='-size';list=null;seq++;
 }
-function go(name){page=name;reset();if(name==='Settings')config='General';render(true)}
+function go(name,fresh=false){
+    if(fresh)clearNavigation();
+    else if(name!==page||parent||filter||offset||tab!=='Folders'||min)remember();
+    page=name;reset();
+    if(name==='Settings')config='General';
+    if(name==='Cleanup'&&!busy&&!operation)maintain('preview');
+    render(true)
+}
 function choose(key){
     if(busy){toast('Stop this scan before switching drives.');return}
-    drive=key;active=disk()?.root||'';error='';go('Overview')
+    drive=key;active=disk()?.root||'';error='';go('Overview',true)
 }
 function scan(target){
     if(busy)return;
     target=target||(current()?'again':drive);
     if(!target){toast('Choose an NTFS drive or folder.');return}
     send('scan',target,prefs.engine.toLowerCase())
+}
+function captionButtons(){
+    return icon('window:minimize','Minimize','minimize')+
+        icon('window:maximize',maximized?'Restore down':'Maximize',maximized?'restore':'maximize')+
+        icon('window:close','Close','exit')
 }
 function drawNav(){
     const d=disk();
@@ -89,11 +129,16 @@ function drawNav(){
         '<div class="cap">DRIVES</div>'+drives.map(v=>'<button class="drive '+(drive===v.key?'sel':'')+'" data-a="drive:'+v.key+'" title="'+esc(diskName(v))+'"><div class="row">'+I('drive')+'<span class="ell"><b>'+esc(diskName(v))+'</b></span></div>'+track(100*(1-v.free/v.capacity),v.free/v.capacity<.05?'#e98e48':'#7563e9')+'<small>'+size(v.free)+' free</small></button>').join('')+
         btn('folder','<span>Scan a folder</span>','plus','nav')+'<div class="spacer"></div>'+
         btn('go:Settings','<span>Settings</span>','settings','nav '+(page==='Settings'?'on':''))+btn('help','<span>Help & shortcuts</span>','help','nav')+
-        '<div class="row foot">'+I('lock')+'Read-only · Local</div>';
+        '<div class="row foot">'+I('lock')+'Local processing</div>';
     const label=active&&active!==d?.root?active:diskName(d);
-    head.innerHTML=icon('sidebar','Toggle sidebar','panel')+'<i class="divider"></i>'+btn('picker','<span title="'+esc(label)+'" class="ell">'+esc(label)+'</span>'+I('down'),'drive','scope')+
+    const direction=(a,text,ic,stack)=>'<button data-a="'+a+'" class="icon" aria-label="'+text+'" title="'+text+'" '+(stack.length&&!busy?'':'disabled')+'>'+I(ic)+'</button>';
+    head.innerHTML=icon('sidebar','Toggle sidebar','panel')+
+        '<div class="directions">'+direction('back','Back (Alt + Left)','back',backStack)+direction('forward','Forward (Alt + Right)','arrow',forwardStack)+'</div>'+
+        '<i class="divider"></i>'+btn('picker','<span title="'+esc(label)+'" class="ell">'+esc(label)+'</span>'+I('down'),'drive','scope')+
+        '<div class="drag"></div>'+
         '<form id="search" class="search"><label for="q">'+I('search')+'</label><input id="q" type="search" autocomplete="off" maxlength="240" aria-label="Search current scan" placeholder="Search files and folders" value="'+esc(query)+'"><kbd>Ctrl K</kbd></form>'+
-        '<div class="split">'+(busy?btn('stop','Stop','stop','btn primary'):btn('scan',current()?'Rescan':'Scan drive','refresh','btn primary'))+'<button aria-label="Scan options" title="Scan options" class="btn primary" data-a="menu">'+I('down')+'</button></div>'
+        '<div class="split">'+(busy?btn('stop','Stop','stop','btn primary'):btn('scan',current()?'Rescan':'Scan drive','refresh','btn primary'))+'<button aria-label="Scan options" title="Scan options" class="btn primary" data-a="menu">'+I('down')+'</button></div>'+
+        '<div class="captions">'+captionButtons()+'</div>'
 }
 function ring(values,number,caption,interactive){
     const total=values.reduce((sum,n)=>sum+n,0)||1;
@@ -103,13 +148,14 @@ function ring(values,number,caption,interactive){
         if(!n)return '';
         return '<circle cx="110" cy="110" r="93" fill="none" pathLength="100" stroke="'+colors[i]+'" stroke-width="17" stroke-dasharray="'+Math.max(0,arc-Math.min(.45,arc*.12))+' 100" stroke-dashoffset="'+pos+'" transform="rotate(-90 110 110)" '+(interactive?'role="button" data-a="cat:'+i+'"':'')+'><title>'+esc(interactive?cats[i]:i===7?'Free':'Used')+' · '+size(n)+'</title></circle>'
     }).join('');
-    return '<div class="ring"><svg viewBox="0 0 220 220">'+arcs+'</svg><div class="center"><div class="num">'+number+'</div><div class="sm">'+caption+'</div></div></div>'
+    const fill='<defs><linearGradient id="capacity" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#7845f7"/><stop offset=".54" stop-color="#555deb"/><stop offset="1" stop-color="#12bcd2"/></linearGradient></defs>';
+    return '<div class="ring"><svg viewBox="0 0 220 220">'+(interactive?arcs:fill+arcs.replace(colors[0],'url(#capacity)'))+'</svg><div class="center"><div class="num">'+number+'</div><div class="sm">'+caption+'</div></div></div>'
 }
 function landing(){
     const d=disk();
     if(!d)return blank('No local NTFS drive found','Connect a supported drive and refresh.','refresh','Refresh drives');
     const used=d.capacity-d.free,percent=100*used/d.capacity;
-    return heading('Storage overview',diskName(d)+'  ·  NTFS')+
+    return heading('Storage overview',diskName(d)+'  ·  NTFS',btn('go:Cleanup','Quick cleanup','spark'))+
         '<section class="card overview">'+ring([used,0,0,0,0,0,0,d.free],percent.toFixed(1)+'%','Space used',false)+
         '<div class="breakdown"><div class="summary"><span class="fig">'+size(used)+'</span><span class="muted">used of '+size(d.capacity)+'</span><span class="free"><b>'+size(d.free)+'</b> free</span></div><h2 class="space">What’s taking up space?</h2><p class="intro">Scan the drive for a breakdown by folder and file type, or choose a single folder to inspect.</p><div class="row wrap">'+btn('scan','Scan '+d.key+':','drive','btn primary')+btn('folder','Choose folder','folder')+'</div></div></section>'+
         panel('After a scan',[
@@ -117,7 +163,7 @@ function landing(){
             ['history','Track changes','Enable local history to compare folder sizes between scans.'],
             ['review','Review large items','See what common caches, installers and virtual disks contain.']
         ].map(x=>'<div class="group row"><div class="tile">'+I(x[0])+'</div><div><b>'+x[1]+'</b><p>'+x[2]+'</p></div></div>').join(''))+
-        tip('ORBIT scans file metadata locally. No files are deleted.')
+        tip('Scans read file metadata locally. Open Cleanup to review temporary files.')
 }
 function overview(){
     const r=current(),v=r.volume;
@@ -130,7 +176,7 @@ function overview(){
     return heading('Storage overview',r.date+'  ·  '+duration(r.elapsed)+'  ·  '+num(r.files)+' files',btn('coverage',(r.cancelled?'Stopped':partial?'Partial scan':'Scan complete')+I('next'),partial||r.cancelled?'warn':'check','badge '+(partial||r.cancelled?'':'ok')))+
         '<section class="card overview">'+ring(values,reconciled?(100*used/total).toFixed(1)+'%':num(r.dirs),reconciled?'Space used':'Folders scanned',true)+
         '<div class="breakdown"><div class="summary">'+summary+'</div><div class="legend">'+values.map((n,i)=>'<button data-a="cat:'+i+'"><i class="dot" style="background:'+colors[i]+'"></i><span class="grow ell">'+esc(cats[i])+'</span><b>'+size(n)+'</b>'+(i===6?I('info'):'')+'</button>').join('')+'</div></div></section>'+
-        panel('Largest folders',r.roots.length?table(r.roots.slice(0,6),total,false):'<p class="padded">No subfolders found. Explorer also shows loose files.</p>',btn('go:Explorer','View all '+I('arrow'),'','link'))+
+        panel('Largest folders',r.roots.length?table(r.roots.slice(0,6),total,false):'<p class="padded">No subfolders found. Explorer also shows loose files.</p>','<div class="row">'+btn('go:Cleanup','Cleanup','spark','link')+btn('go:Explorer','View all '+I('arrow'),'','link')+'</div>')+
         tip('Categories are estimates based on names and paths. A * marks incomplete folder coverage.')
 }
 function coverage(){
@@ -164,7 +210,10 @@ function explorer(){
     if(page==='Explorer')h+=tabs([['Folders','folder'],['Large files','file'],['File types','type'],['Map','map']],tab,'tab');
     const ancestors=list?.ancestors||[];
     const context=ancestors.at(-1);
-    const crumbs=ancestors.map((i,k)=>(k?I('next'):'')+btn('open:'+i.id,esc(i.name),k?'':'drive','')).join('');
+    const crumbs=ancestors.map((i,k)=>{
+        const name=k?i.name:active.split(/[/\\]/).filter(Boolean).at(-1)||i.name;
+        return (k?I('next'):'')+btn('open:'+i.id,'<span class="ell" title="'+esc(i.name)+'">'+esc(name)+'</span>',k?'':'drive','')
+    }).join('');
     const base=prefs.unit==='GB'?1e9:1073741824;
     h+='<div class="tools"><div class="crumbs grow">'+(filter||page==='Review'?'':crumbs)+'</div>'+(context&&context.id?btn('detail:'+context.id,'Folder info','info'):'')+choice('min',[[0,'All sizes'],[base/10,'≥ 0.1 '+prefs.unit],[base,'≥ 1 '+prefs.unit],[base*5,'≥ 5 '+prefs.unit],[base*10,'≥ 10 '+prefs.unit]],min,'Minimum size')+'</div>';
     if(!list)return h+'<p>Loading results…</p>';
@@ -232,6 +281,49 @@ function changes(){
         tip('Up to 200 top-level folders per scan. Incomplete folders, missing matches and loose files are excluded.')
 }
 
+function maintain(task){
+    if(operation)return;
+    if(task==='remove'&&!preview?.files.length)return;
+    if(task==='preview')preview=null;
+    operation=task;
+    cleanupMessage='';
+    send('cleanup',task,preview?.id||'');
+    if(page==='Cleanup')main.innerHTML=cleanup()
+}
+function previewFiles(){
+    if(!preview)return;
+    show('Temporary files','<p>Local AppData &#92; Temp &middot; '+size(preview.bytes)+' total</p>'+
+        '<div class="file-preview">'+preview.files.map(f=>'<div class="group spread"><div class="grow"><bdi class="ell">'+esc(f.name)+'</bdi><small>Modified '+esc(f.modified)+'</small></div><b>'+size(f.bytes)+'</b></div>').join('')+'</div>'+
+        '<div class="actions">'+btn('dismiss','Close')+btn('maintain:remove','Clean files','spark','btn primary')+'</div>')
+}
+function cleanup(){
+    const count=preview?.files.length||0;
+    const command=(name,text,ic='',primary=false)=>'<button class="btn'+(primary?' primary':'')+'" data-a="maintain:'+name+'" '+(operation?'disabled':'')+'>'+(ic?I(ic):'')+text+'</button>';
+    const windows=[
+        ['updates','history','Windows Update cleanup','Let Windows remove superseded components in the background. Requires administrator approval.','Start cleanup'],
+        ['disk','drive','Disk Cleanup','Choose a drive and review thumbnails, temporary internet files and other system caches.','Open tool'],
+        ['storage','review','Cleanup recommendations','Review unused apps, large files and cloud content in Windows Settings.','Open Settings']
+    ];
+    const art='<svg class="art" viewBox="0 0 280 210" aria-hidden="true"><defs>'+
+        '<linearGradient id="glass" x2="0.8" y2="1"><stop stop-color="#fff" stop-opacity=".85"/><stop offset=".48" stop-color="#96dcff" stop-opacity=".7"/><stop offset="1" stop-color="#7054f6" stop-opacity=".92"/></linearGradient>'+
+        '<linearGradient id="base" x2="1" y2=".4"><stop stop-color="#629cfc"/><stop offset=".54" stop-color="#563ae7"/><stop offset="1" stop-color="#b39bff"/></linearGradient>'+
+        '<path id="sheet" d="M56 96Q46 90 57 84L129 50Q139 45 150 50L223 84Q234 90 224 96L150 133Q140 138 130 133Z"/>'+
+        '<path id="star" d="M0 -28 Q3 -3 25 0Q3 3 0 28Q-3 3 -25 0Q-3 -3 0 -28Z"/></defs>'+
+        '<g fill="none" stroke="#fff9" transform="rotate(-24 140 105)"><ellipse cx="140" cy="105" rx="145" ry="56"/><ellipse cx="140" cy="105" rx="137" ry="50" opacity=".45"/></g>'+
+        '<use href="#sheet" y="46" fill="url(#base)"/><use href="#sheet" y="40" fill="url(#glass)" stroke="#fffa"/>'+
+        '<use href="#sheet" y="18" fill="url(#glass)" stroke="#fffc"/><use href="#sheet" y="-7" fill="url(#glass)" stroke="#fff" stroke-width="1.5"/>'+
+        '<g fill="white"><use href="#star" transform="translate(137 71) scale(1.25)"/><use href="#star" transform="translate(169 39) scale(.5)"/><use href="#star" transform="translate(235 124) scale(.5)"/><circle cx="40" cy="84" r="4"/></g></svg>';
+    return heading('Quick cleanup','Applies to this Windows account and PC, regardless of the selected drive.',command('preview','Check again','refresh'))+
+        '<section class="card cleanup">'+art+'<div class="copy"><h2>Temporary files</h2>'+
+        '<div class="num">'+(operation==='preview'?'Checking…':operation==='remove'?'Cleaning…':preview?size(preview.bytes):'Unavailable')+'</div>'+
+        '<p>'+(preview?(count?num(count)+' eligible '+(count===1?'file':'files')+(preview.limited?' in this batch':''):'No eligible files')+' in your local Temp folder. ':'')+
+        'Only .tmp files created and last modified at least 14 days ago qualify.</p>'+
+        (count?'<div class="row wrap">'+command('remove','Clean files','spark',true)+btn('files','View files','list')+'</div>':'')+
+        '</div></section>'+
+        (cleanupMessage?'<div class="result" role="status">'+esc(cleanupMessage)+'</div>':'')+
+        tip('Review before confirming permanent removal. Files in use, links and subfolders are skipped.')+
+        panel('Windows tools',windows.map(([key,ic,title,copy,button])=>'<div class="row group"><div class="tile">'+I(ic)+'</div><div class="grow"><b>'+title+'</b><p>'+copy+'</p></div>'+command(key,operation===key?'Starting…':button)+'</div>').join(''))
+}
 function settings(){
     let html=heading('Settings','Preferences are stored on this PC.')+tabs([['General',''],['Scanning',''],['History',''],['About','']],config,'config');
     function group(n,t,k,opt){
@@ -239,9 +331,9 @@ function settings(){
     }
     let body='';
     if(config==='General')body=group('Appearance','Use the Windows theme or choose your own.','theme',['System','Light','Dark'])+group('Size units','GiB uses powers of 1024. GB uses powers of 1000.','unit',['GiB','GB'])+group('Compact rows','Fit more items on screen.','dense')+group('Show parent paths','Display the folder under each name.','paths');
-    if(config==='Scanning')body=group('Scan engine','Batch collects metadata in groups. Walk queries each file for diagnostics.','engine',['Batch','Walk'])+'<div class="group"><b>Scan boundaries</b><p>Local NTFS drives only. ORBIT skips reparse points and offline placeholders and counts hard links once.</p></div><div class="group"><b>Read-only access</b><p>Scan on demand using your current Windows permissions. No file removal or telemetry.</p></div>';
+    if(config==='Scanning')body=group('Scan engine','Batch collects metadata in groups. Walk queries each file for diagnostics.','engine',['Batch','Walk'])+'<div class="group"><b>Scan boundaries</b><p>Local NTFS drives only. ORBIT skips reparse points and offline placeholders and counts hard links once.</p></div><div class="group"><b>Read-only scans</b><p>Scan on demand using your current Windows permissions. Cleanup is separate and requires confirmation. No telemetry.</p></div>';
     if(config==='History')body=group('Keep scan history','Save local paths, folder names and totals after scanning. Turning this off stops new snapshots.','history')+'<div class="spread group"><div class="grow"><b>Retention per location</b><p>Up to 16 snapshots across all locations. Older entries expire first.</p></div>'+choice('keep',[['2','2 scans'],['5','5 scans'],['10','10 scans']],prefs.keep,'Retention')+'</div><div class="spread group"><div class="grow"><b>Clear all history</b><p>'+historyData.length+' saved snapshots. Current scan results stay open.</p></div>'+btn('clearHistory','Clear history')+'</div>';
-    if(config==='About')body='<div class="group"><div class="row">'+logo+'<h2>ORBIT 0.2.0</h2></div><p>Windows storage explorer · Rust and WebView2</p><p>MIT License · Aikay-dev and ORBIT contributors</p><p>github.com/Aikay-dev/orbit</p></div><div class="group"><b>About the totals</b><p>Folder sizes include their descendants. Allocated size can differ from logical file length. Categories use names and paths to estimate purpose. The first path for a hard link receives the allocation.</p></div><div class="group">'+btn('help','Keyboard shortcuts','help')+'</div>';
+    if(config==='About')body='<div class="group"><div class="row">'+logo+'<h2>ORBIT 0.3.0</h2></div><p>Windows storage explorer · Rust and WebView2</p><p>MIT License · Aikay-dev and ORBIT contributors</p><p>github.com/Aikay-dev/orbit</p></div><div class="group"><b>About the totals</b><p>Folder sizes include their descendants. Allocated size can differ from logical file length. Categories use names and paths to estimate purpose. The first path for a hard link receives the allocation.</p></div><div class="group">'+btn('help','Keyboard shortcuts','help')+'</div>';
     return html+'<div class="card">'+body+'</div>'
 }
 function running(){
@@ -257,20 +349,30 @@ function progress(){
 function render(scroll=false){
     document.body.classList.toggle('tight',prefs.dense);
     document.documentElement.dataset.theme=prefs.theme==='System'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):prefs.theme.toLowerCase();
+    if(previousTheme!==document.documentElement.dataset.theme)send('theme',previousTheme=document.documentElement.dataset.theme);
     drawNav();
     if(page==='Settings')main.innerHTML=settings();
     else if(busy){main.innerHTML=running();progress()}
+    else if(page==='Cleanup')main.innerHTML=cleanup();
     else if(error)main.innerHTML=blank('Unable to scan',error,'picker','Select location');
     else if(page==='Changes')main.innerHTML=changes();
     else if(!current())main.innerHTML=landing();
     else if(page==='Overview')main.innerHTML=overview();
     else{main.innerHTML=explorer();if(!list)request()}
-    if(scroll)window.scrollTo(0,0)
+    if(scroll)main.scrollTop=pendingScroll=0;
+    if(pendingScroll&&(list||!['Explorer','Review'].includes(page))){
+        main.scrollTop=pendingScroll;pendingScroll=0
+    }
 }
 function action(a){
     const [key,v]=a.split(':');if(modal.open)modal.close();
     if(key!=='sidebar')document.body.classList.remove('open');
     switch(key){
+        case 'window':return send('window',v);
+        case 'back':return travel(false);
+        case 'forward':return travel(true);
+        case 'maintain':return maintain(v);
+        case 'files':return previewFiles();
         case 'go':return go(v);
         case 'drive':return choose(v);
         case 'sidebar':document.body.classList.toggle(innerWidth<=940?'open':'slim');return;
@@ -287,23 +389,25 @@ function action(a){
         case 'cat':
             if(+v===6)return coverage();
             if(+v===7)return show('Free space','<p>At scan time, Windows reported '+size(current().volume.available)+' available to you.</p>'+btn('go:Review','Review large items','review','btn primary'));
-            reset();page='Explorer';filter='category';arg=v;break;
+            remember();reset();page='Explorer';filter='category';arg=v;break;
         case 'item':if(!findItem(v)?.dir)return detail(findItem(v));
-        case 'open':reset();page='Explorer';parent=+v;break;
+        case 'open':
+            if(page==='Explorer'&&parent===+v&&!filter&&tab==='Folders')return;
+            remember();reset();page='Explorer';parent=+v;break;
         case 'detail':return detail(findItem(v));
         case 'copy':return send('copy',selected.path);
         case 'reveal':return send('query','reveal',0,selected.id);
         case 'clear':return go('Explorer');
-        case 'tab':{const original=parent;reset();tab=v;if(['Folders','Map'].includes(tab))parent=original;break}
+        case 'tab':{if(v===tab&&!filter)return;remember();const original=parent;reset();tab=v;if(['Folders','Map'].includes(tab))parent=original;break}
         case 'sort':sort=sort===v?'-'+v:sort==='-'+v?v:v==='name'?v:'-'+v;offset=0;list=null;break;
         case 'prev':offset=Math.max(0,offset-100);list=null;break;
         case 'next':offset+=100;list=null;break;
-        case 'ext':{const ext=list.items[+v].ext;reset();tab='File types';filter='ext';arg=ext;break}
-        case 'config':page='Settings';config=v;break;
+        case 'ext':{const ext=list.items[+v].ext;remember();reset();tab='File types';filter='ext';arg=ext;break}
+        case 'config':if(page!=='Settings'){remember();reset()}page='Settings';config=v;break;
         case 'toggle':prefs[v]=!prefs[v];save();break;
         case 'clearHistory':return show('Clear saved history?','<p>This removes saved comparisons for all drives and folders. This cannot be undone.</p><div class="actions">'+btn('dismiss','Cancel')+btn('confirmClear','Clear history','','btn primary')+'</div>');
         case 'confirmClear':historyData=[];save();toast('Saved history cleared');break;
-        case 'help':return show('Help & shortcuts','<p>Choose an NTFS drive or folder, then scan. Click a folder to open it. The information button shows size, location and related actions.</p>'+[['Search the current scan','Ctrl K'],['Rescan','F5'],['Settings','Ctrl ,'],['Close or clear search','Esc'],['Help','?']].map(([n,k])=>'<div class="spread group"><span>'+n+'</span><kbd>'+k+'</kbd></div>').join('')+'<div class="actions">'+btn('config:About','About ORBIT','info')+'</div>');
+        case 'help':return show('Help & shortcuts','<p>Choose an NTFS drive or folder, then scan. Click a folder to open it. The information button shows size, location and related actions.</p>'+[['Go back or forward','Alt + Left / Right'],['Search the current scan','Ctrl K'],['Rescan','F5'],['Settings','Ctrl ,'],['Close or clear search','Esc'],['Help','?']].map(([n,k])=>'<div class="spread group"><span>'+n+'</span><kbd>'+k+'</kbd></div>').join('')+'<div class="actions">'+btn('config:About','About ORBIT','info')+'</div>');
     }
     render(true)
 }
@@ -323,12 +427,15 @@ document.addEventListener('change',e=>{
 document.addEventListener('submit',e=>{
     e.preventDefault();
     if(!current()){toast('Scan a drive or folder first.');return}
-    const q=$('#q').value.trim();reset();page='Explorer';
+    const q=$('#q').value.trim();remember();reset();page='Explorer';
     if(q){filter='search';query=arg=q}
     render(true)
 });
 document.addEventListener('keydown',e=>{
     if(modal.open)return;
+    if(e.altKey&&['ArrowLeft','ArrowRight'].includes(e.key)&&!e.target.matches('input,select')){
+        e.preventDefault();travel(e.key==='ArrowRight');return
+    }
     if(e.ctrlKey&&e.key.toLowerCase()==='k'){e.preventDefault();$('#q').focus();$('#q').select()}
     else if(e.key==='Escape'){document.body.classList.remove('open');if(filter)go('Explorer');else{$('#q').value='';$('#q').blur()}}
     else if(e.ctrlKey&&e.key===','){e.preventDefault();go('Settings')}
@@ -340,7 +447,7 @@ window.chrome.webview.addEventListener('message',e=>{
     const x=e.data;
     switch(x.event){
         case 'init':
-            smoke=x.smoke;
+            smoke=x.smoke;maximized=x.maximized;if(smoke)prefs.theme='Light';
             try{
                 const data=JSON.parse(x.state||'{}');
                 for(const k of Object.keys(prefs))if(typeof data.prefs?.[k]===typeof prefs[k])prefs[k]=data.prefs[k];
@@ -355,29 +462,64 @@ window.chrome.webview.addEventListener('message',e=>{
             break;
         case 'start':
             if(modal.open)modal.close();
-            busy=true;scanEngine=x.engine;active=x.scope;drive=active[0].toUpperCase();stats=null;report=null;error='';go('Overview');break;
+            busy=true;scanEngine=x.engine;active=x.scope;drive=active[0].toUpperCase();stats=null;report=null;error='';go('Overview',true);break;
         case 'progress':stats=x;progress();break;
         case 'done':
             busy=false;report={...x,date:now(),engine:scanEngine,stamp:Date.now()};
-            active=x.scope;compare=1;snapshot(report);go('Overview');
+            active=x.scope;compare=1;snapshot(report);go('Overview',true);
             if(smoke)send('capture','overview');
             break;
         case 'rows':
             if(x.request!==seq)return;
             list=x;render();
             if(smoke){
-                if(!x.count||!main.querySelector('.tr'))send('fail');
-                else send('capture','explorer')
+                const child=x.items.find(i=>i.dir);
+                if(!x.count||!main.querySelector('.tr'))send('fail','Missing table');
+                else if(testStep==='open'&&child){testStep='back';action('item:'+child.id)}
+                else if(testStep==='back'&&parent&&x.items.some(i=>i.name==='nested.tmp')){testStep='forward';action('back')}
+                else if(testStep==='forward'&&!parent&&child){testStep='return';action('forward')}
+                else if(testStep==='return'&&parent&&x.items.some(i=>i.name==='nested.tmp')){testStep='branch';action('back')}
+                else if(testStep==='branch'&&child){testStep='verify';action('open:'+child.id)}
+                else if(testStep==='verify'&&parent&&!forwardStack.length){testStep='root';action('back')}
+                else if(testStep==='root'&&child)send('capture','explorer');
+                else send('fail','Unexpected navigation',testStep)
             }
             break;
         case 'captured':
-            if(x.message==='first')scan('test');
-            if(x.message==='overview')go('Explorer');
+            if(x.message==='first'){testStep='maximize';$('[data-a="window:maximize"]').click()}
+            if(x.message==='overview'){testStep='open';go('Explorer')}
             if(x.message==='explorer'){prefs.theme='Dark';go('Settings');send('capture','dark')}
-            if(x.message==='dark')send('pass');
+            if(x.message==='dark'){testStep='cleanup';go('Cleanup')}
+            if(x.message==='cleanup'){testStep='compact';prefs.theme='Light';render();send('capture','compact')}
+            if(x.message==='compact'){
+                if(head.scrollWidth>head.clientWidth||main.scrollWidth>main.clientWidth)send('fail','Horizontal overflow');
+                else send('pass')
+            }
             break;
         case 'notice':toast(x.message);break;
-        case 'error':busy=false;error=x.message;report=null;go('Overview');if(smoke)send('fail');break;
+        case 'window':
+            maximized=x.message==='max';
+            if($('.captions'))$('.captions').innerHTML=captionButtons();
+            if(smoke&&testStep==='maximize'&&maximized){
+                testStep='restore';$('[data-a="window:maximize"]').click()
+            }else if(smoke&&testStep==='restore'&&!maximized){
+                testStep='minimize';$('[data-a="window:minimize"]').click()
+            }else if(smoke&&testStep==='minimize'&&!maximized){
+                testStep='scan';scan('test')
+            }
+            break;
+        case 'preview':
+        case 'maintenance':
+            if(x.event==='preview')preview=x;
+            operation='';cleanupMessage=x.message;
+            if(page==='Cleanup'&&!busy)main.innerHTML=cleanup();
+            else if(x.message)toast(x.message);
+            if(smoke&&testStep==='cleanup'){
+                if(!preview?.files.length)send('fail','No fixture preview');
+                else {previewFiles();if(!modal.open||!$('.file-preview'))send('fail','Missing preview');modal.close();send('capture','cleanup')}
+            }
+            break;
+        case 'error':busy=false;error=x.message;report=null;go('Overview',true);if(smoke)send('fail');break;
     }
 });
 send('ready');
